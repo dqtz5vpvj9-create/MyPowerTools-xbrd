@@ -104,7 +104,7 @@ public static class XbrdSettingsLoader
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return XbrdSurfaceSettings.Fallback(ex.Message);
+            return XbrdSurfaceSettings.Fallback("无法读取本机设置，请检查主程序连接。");
         }
     }
 

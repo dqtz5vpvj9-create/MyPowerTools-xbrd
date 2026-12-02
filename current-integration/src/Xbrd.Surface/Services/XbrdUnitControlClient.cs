@@ -143,7 +143,7 @@ public sealed class XbrdUnitControlClient : IDisposable
                 "",
                 0,
                 "",
-                string.Create(CultureInfo.InvariantCulture, $"unit 控制端点不可达（{endpoint}）：{ex.Message}。需要该 unit 正在运行且已支持 /publish-now（task-8/C2）。"),
+                $"无法连接采集服务（{endpoint}），请确认服务已启动。",
                 endpoint);
         }
     }
@@ -210,7 +210,7 @@ public sealed class XbrdUnitControlClient : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
             return new XbrdPublishNowResult(false, sourceId, "", 0, "unreachable",
-                $"无法读取 unit 心跳或写入触发文件：{ex.Message}", triggerPath);
+                "无法读取采集服务心跳或写入触发文件，请检查数据目录权限。", triggerPath);
         }
     }
 

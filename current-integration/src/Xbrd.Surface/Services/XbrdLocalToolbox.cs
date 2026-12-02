@@ -132,7 +132,7 @@ public static class XbrdProcessRunner
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
         {
-            return new XbrdProcessResult(display.ToString(), -1, false, "", "", ex.Message);
+            return new XbrdProcessResult(display.ToString(), -1, false, "", "", "无法启动本机工具，请检查程序路径与运行权限。");
         }
 
         process.BeginOutputReadLine();

@@ -9,8 +9,8 @@
     <StartupObject>XbrdRegression.Tests</StartupObject>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="MyPowerTools.Platform.Abstractions" Version="0.2.0" />
-    <PackageReference Include="MyPowerTools.AvaloniaSdk" Version="0.2.0" />
+    <PackageReference Include="MyPowerTools.Platform.Abstractions" Version="0.3.0" />
+    <PackageReference Include="MyPowerTools.AvaloniaSdk" Version="0.3.0" />
     <Compile Include="../../current-integration/src/Xbrd.Mem.Service/Program.cs" Link="Production/MemProgram.cs" />
     <Compile Include="../../current-integration/src/Xbrd.CodexQuota.Service/Program.cs" Link="Production/CodexProgram.cs" />
     <Compile Include="../../current-integration/src/Xbrd.CodexQuota.Service/QuotaResetMail.cs" Link="Production/QuotaResetMail.cs" />

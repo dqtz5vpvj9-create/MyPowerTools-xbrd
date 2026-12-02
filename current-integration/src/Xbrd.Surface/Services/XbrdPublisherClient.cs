@@ -429,18 +429,20 @@ public sealed class XbrdPublisherClient : IDisposable
             .GetAsync(endpoint, HttpCompletionOption.ResponseContentRead, cancellationToken)
             .ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new HttpRequestException($"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".Trim());
-        }
+        response.EnsureSuccessStatusCode();
 
         return (body, (int)response.StatusCode);
     }
 
     private static string Describe(Exception exception, CancellationToken cancellationToken) =>
-        exception is TaskCanceledException && !cancellationToken.IsCancellationRequested
-            ? "请求超时（connectionTimeoutMs）。"
-            : exception.Message;
+        exception switch
+        {
+            OperationCanceledException => cancellationToken.IsCancellationRequested ? "请求已取消。" : "发布器响应超时，请检查连接后重试。",
+            HttpRequestException { StatusCode: { } status } => $"发布器返回 HTTP {(int)status}，请检查服务状态。",
+            HttpRequestException => "无法连接发布器，请检查地址和网络。",
+            JsonException => "发布器返回的数据格式无效，请检查服务版本。",
+            _ => "无法读取发布器响应，请检查地址和服务状态。"
+        };
 
     public void Dispose() => _http.Dispose();
 }

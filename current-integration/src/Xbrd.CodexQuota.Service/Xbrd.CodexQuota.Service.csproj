@@ -21,7 +21,7 @@
     <!-- Consume the SDK package like every other first-party tool project. A
          ProjectReference through $(MyPowerToolsRepoRoot) escapes the tool directory
          and trips the A1.7 dependency-boundary gate. -->
-    <PackageReference Include="MyPowerTools.Platform.Abstractions" Version="0.2.0" />
+    <PackageReference Include="MyPowerTools.Platform.Abstractions" Version="0.3.0" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Xbrd.ServiceCommon/XbrdServiceSettings.cs" Link="XbrdServiceSettings.cs" />

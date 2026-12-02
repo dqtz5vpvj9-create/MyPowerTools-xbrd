@@ -13,16 +13,16 @@
                   HorizontalAlignment="Stretch">
 
         <!-- ── 顶部聚合状态 + 全部刷新 ─────────────────────────────────────── -->
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="{DynamicResource MptSpacingM}">
+        <StackPanel Spacing="{DynamicResource MptSpacingS}">
           <StackPanel Spacing="{DynamicResource MptSpacing2Xs}" VerticalAlignment="Center">
-            <TextBlock Classes="MptPageTitle" Text="XBRD 来源与配额" />
-            <TextBlock Classes="MptPageSubtitle"
+            <TextBlock Classes="MptPageTitle" TextWrapping="Wrap" Text="XBRD 来源与配额" />
+            <TextBlock Classes="MptPageSubtitle" TextWrapping="Wrap"
                        Text="每行动作都直达生产端：路由器控制面（refresh/停用/注销/日志）、本工具 Service Unit（立即发布/停启）、UI Quota Worker（立即采集/验证窗口）" />
           </StackPanel>
-          <StackPanel Grid.Column="1"
+          <WrapPanel
                       Orientation="Horizontal"
-                      Spacing="{DynamicResource MptSpacingS}"
-                      VerticalAlignment="Center">
+                      ItemSpacing="{DynamicResource MptSpacingS}"
+                      LineSpacing="{DynamicResource MptSpacingXs}">
             <Border Classes="MptStatusBadge"
                     Classes.running="{Binding AggregateIsReady}"
                     Classes.degraded="{Binding AggregateIsDegraded}"
@@ -37,8 +37,8 @@
             <controls:MptButton Content="刷新快照"
                                 Command="{Binding RefreshCommand}"
                                 IsEnabled="{Binding !IsBusy}" />
-          </StackPanel>
-        </Grid>
+          </WrapPanel>
+        </StackPanel>
 
         <!-- ── 全部刷新进度与逐项结果 ──────────────────────────────────────── -->
         <Border Classes="MptCard" IsVisible="{Binding HasRefreshAllProgress}">

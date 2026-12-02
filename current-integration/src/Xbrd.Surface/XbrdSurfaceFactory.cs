@@ -28,18 +28,20 @@ public sealed class XbrdSurfaceFactory : IMptAvaloniaSurfaceFactory
     {
         Info(context, $"Xbrd.Surface 加载中（tool={context.ToolId}，route={context.RouteId}）。");
 
-        var host = new ContentControl { Content = CreateLoadingView() };
+        var host = new SurfaceHost { Content = CreateLoadingView() };
         _ = PopulateAsync(host, context);
         return host;
     }
 
-    private static async Task PopulateAsync(ContentControl host, MptAvaloniaSurfaceContext context)
+    private static async Task PopulateAsync(SurfaceHost host, MptAvaloniaSurfaceContext context)
     {
         try
         {
             var viewModel = new XbrdSourcesViewModel(context);
+            host.Model = viewModel;
             await viewModel.InitializeAsync();
 
+            if (host.IsClosed) return;
             SetContent(host, new XbrdSourcesView { DataContext = viewModel });
             Info(
                 context,
@@ -47,8 +49,11 @@ public sealed class XbrdSurfaceFactory : IMptAvaloniaSurfaceFactory
         }
         catch (Exception ex)
         {
+            if (host.IsClosed) return;
+            host.Model?.Dispose();
+            host.Model = null;
             Info(context, $"Xbrd.Surface 加载失败：{ex.Message}");
-            SetContent(host, CreateFailureView(host, context, ex));
+            SetContent(host, CreateFailureView(host, context));
         }
     }
 
@@ -90,9 +95,8 @@ public sealed class XbrdSurfaceFactory : IMptAvaloniaSurfaceFactory
         };
 
     private static Control CreateFailureView(
-        ContentControl host,
-        MptAvaloniaSurfaceContext context,
-        Exception exception)
+        SurfaceHost host,
+        MptAvaloniaSurfaceContext context)
     {
         var retry = new Button
         {
@@ -107,7 +111,7 @@ public sealed class XbrdSurfaceFactory : IMptAvaloniaSurfaceFactory
 
         var detail = new SelectableTextBlock
         {
-            Text = exception.GetBaseException().Message,
+            Text = "请检查发布器地址与本机采集服务，然后重试。",
             TextWrapping = TextWrapping.Wrap
         };
 
@@ -130,6 +134,19 @@ public sealed class XbrdSurfaceFactory : IMptAvaloniaSurfaceFactory
                 }
             }
         };
+    }
+
+    private sealed class SurfaceHost : ContentControl, IDisposable
+    {
+        public XbrdSourcesViewModel? Model { get; set; }
+        public bool IsClosed { get; private set; }
+
+        public void Dispose()
+        {
+            IsClosed = true;
+            Model?.Dispose();
+            Model = null;
+        }
     }
 
     private static void Info(MptAvaloniaSurfaceContext context, string message)

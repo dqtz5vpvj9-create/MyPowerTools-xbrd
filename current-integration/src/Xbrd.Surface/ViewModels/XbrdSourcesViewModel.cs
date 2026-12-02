@@ -572,17 +572,23 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
     {
         try
         {
-            _settings = await XbrdSettingsLoader.LoadAsync(_lifetime.Token).ConfigureAwait(true);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            _settings = await XbrdSettingsLoader.LoadAsync(timeout.Token).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception) when (!_lifetime.IsCancellationRequested)
         {
-            _settings = XbrdSurfaceSettings.Fallback(ex.Message);
+            _settings = XbrdSurfaceSettings.Fallback("无法读取本机设置，请检查主程序连接。");
         }
+
+        if (_disposed) return;
 
         _publisher = new XbrdPublisherClient(_settings.Timeout);
         _unitControl = new XbrdUnitControlClient(TimeSpan.FromSeconds(20));
 
         await RefreshAsync(userInitiated: false).ConfigureAwait(true);
+
+        if (_disposed) return;
 
         if (_settings.AutoRefresh)
         {
@@ -608,7 +614,9 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
         RefreshCommand.NotifyCanExecuteChanged();
         try
         {
-            var token = _lifetime.Token;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            timeout.CancelAfter(_settings.Timeout + TimeSpan.FromSeconds(10));
+            var token = timeout.Token;
             var healthTask = _publisher.GetHealthAsync(_settings.PublisherUrl, token);
             var sourcesTask = LoadSourcesAsync(token);
             var panelTask = _publisher.GetPanelAsync(_settings.PublisherUrl, token);
@@ -632,13 +640,17 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
             RebuildTimeline();
             RaiseDrawer();
         }
+        catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+        {
+            AddTransition(XbrdTimelineEntry.LevelError, "刷新超时，请检查连接并刷新快照。");
+        }
         catch (OperationCanceledException)
         {
             // Surface is being unloaded.
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            AddTransition(XbrdTimelineEntry.LevelError, $"刷新失败：{ex.Message}");
+            AddTransition(XbrdTimelineEntry.LevelError, "无法刷新快照，请检查发布器与采集服务后重试。");
         }
         finally
         {
@@ -966,10 +978,10 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
             LastActionResult = $"{result.Summary}\n{result.Tail(3000)}".Trim();
             row.SetOutcome($"UI 配额采集：{result.Summary}\n{result.Tail(600)}", !result.Succeeded);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            LastActionResult = $"失败：{ex.Message}";
-            row.SetOutcome($"UI 配额采集失败：{ex.Message}", true);
+            LastActionResult = "未能采集 UI 配额，请检查本机采集器配置。";
+            row.SetOutcome(LastActionResult, true);
         }
         finally
         {
@@ -999,10 +1011,10 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
             LastActionResult = $"{result.Summary}\n{result.Tail(1200)}".Trim();
             row.SetOutcome($"配额验证窗口：{result.Summary}\n{result.Tail(400)}", !result.Succeeded);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            LastActionResult = $"失败：{ex.Message}";
-            row.SetOutcome($"打开配额验证窗口失败：{ex.Message}", true);
+            LastActionResult = "未能打开验证窗口，请检查 Edge 和采集器配置。";
+            row.SetOutcome(LastActionResult, true);
         }
         finally
         {
@@ -1048,9 +1060,9 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
             var snapshot = await _context.ServiceUnits.RestartAsync(unitRow.UnitId, _lifetime.Token).ConfigureAwait(true);
             LastActionResult = $"{unitRow.UnitId} → {snapshot.State}（pid {snapshot.Pid?.ToString() ?? "—"}）";
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            LastActionResult = $"失败：{ex.Message}";
+            LastActionResult = "无法重启采集服务，请检查本机服务管理器。";
         }
         finally
         {
@@ -1070,10 +1082,10 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
             LastActionResult = $"{unitId} → {snapshot.State}";
             return true;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             LastActionTitle = $"{(start ? "启动" : "停止")} {unitId}";
-            LastActionResult = $"失败：{ex.Message}";
+            LastActionResult = "服务状态更改失败，请检查本机服务管理器。";
             return false;
         }
     }
@@ -1096,8 +1108,10 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
         {
             foreach (var unitId in CollectServiceUnitIds)
             {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 var count = 0;
-                await foreach (var entry in _context.ServiceUnits.TailLogsAsync(unitId, _lifetime.Token).ConfigureAwait(true))
+                await foreach (var entry in _context.ServiceUnits.TailLogsAsync(unitId, timeout.Token).ConfigureAwait(true))
                 {
                     lines.Add(new XbrdUnitLogEntry(entry.Time, unitId, entry.Level, entry.Message).Line);
                     if (++count >= 60)
@@ -1107,9 +1121,9 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            lines.Add($"（读取 Service Unit 日志失败：{ex.Message}）");
+            lines.Add("（未能读完采集服务日志，请稍后刷新日志。）");
         }
 
         if (lines.Count == 0)
@@ -1131,9 +1145,9 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
                 ? $"{result.Summary}：{_local.WorkerLogDirectory}"
                 : $"{result.Summary}（{_local.WorkerLogDirectory}）";
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            LastActionResult = $"失败：{ex.Message}";
+            LastActionResult = "无法打开日志目录，请检查目录是否存在。";
         }
         finally
         {
@@ -1231,11 +1245,11 @@ public sealed class XbrdSourcesViewModel : MptObservableViewModel, IDisposable
                 result.Add((unitId, match, match is null ? "未在 ServiceManager 中注册；检查 service-units 发布结果。" : ""));
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             foreach (var unitId in CollectServiceUnitIds)
             {
-                result.Add((unitId, null, $"读取失败：{ex.Message}"));
+                result.Add((unitId, null, "无法读取服务状态，请检查本机服务管理器。"));
             }
         }
 
