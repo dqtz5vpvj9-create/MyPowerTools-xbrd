@@ -187,11 +187,6 @@ internal sealed class ControlPlane : IDisposable
         var deadline = DateTimeOffset.UtcNow + interval;
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (IsRequested())
-            {
-                return;
-            }
-
             if (Mode != "http" && TriggerFileChanged())
             {
                 return;
@@ -211,14 +206,26 @@ internal sealed class ControlPlane : IDisposable
                 slice = TriggerPollInterval;
             }
             var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            _wakeSignal = signal;
+            lock (_gate)
+            {
+                if (_requested) return;
+                _wakeSignal = signal;
+            }
             try
             {
-                await Task.WhenAny(Task.Delay(slice, cancellationToken), signal.Task).ConfigureAwait(false);
+                await signal.Task.WaitAsync(slice, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Recheck the interval and any file trigger.
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
             }
             finally
             {
-                if (ReferenceEquals(_wakeSignal, signal))
+                lock (_gate)
                 {
                     _wakeSignal = null;
                 }
@@ -272,14 +279,6 @@ internal sealed class ControlPlane : IDisposable
         }
 
         return defaultPort;
-    }
-
-    private bool IsRequested()
-    {
-        lock (_gate)
-        {
-            return _requested;
-        }
     }
 
     private void PrimeTriggerState()
@@ -342,7 +341,7 @@ internal sealed class ControlPlane : IDisposable
         return false;
     }
 
-    private async Task<PublishOutcome> RequestPublishAsync(CancellationToken cancellationToken)
+    internal async Task<PublishOutcome> RequestPublishAsync(CancellationToken cancellationToken)
     {
         TaskCompletionSource<PublishOutcome> pending;
         lock (_gate)
@@ -360,10 +359,10 @@ internal sealed class ControlPlane : IDisposable
             pending = new TaskCompletionSource<PublishOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pending = pending;
             _requested = true;
+            _wakeSignal?.TrySetResult();
         }
 
         Interlocked.Increment(ref _requestCount);
-        _wakeSignal?.TrySetResult();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
@@ -419,8 +418,9 @@ internal sealed class ControlPlane : IDisposable
         {
             try
             {
-                client.ReceiveTimeout = 5000;
-                client.SendTimeout = 5000;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                cancellationToken = deadline.Token;
                 var remote = client.Client.RemoteEndPoint as IPEndPoint;
                 if (remote is not null && !IPAddress.IsLoopback(remote.Address))
                 {
@@ -461,6 +461,7 @@ internal sealed class ControlPlane : IDisposable
                     }
                 }
 
+                deadline.CancelAfter(RequestTimeout + TimeSpan.FromSeconds(5));
                 if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(path, "/publish-now", StringComparison.OrdinalIgnoreCase))
                 {

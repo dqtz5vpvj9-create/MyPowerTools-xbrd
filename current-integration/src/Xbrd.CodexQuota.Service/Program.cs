@@ -108,7 +108,8 @@ internal static class Program
         public string Label => !Applicable ? "n/a-live-rpc" : !Known ? "unknown" : Stale ? "stale" : "fresh";
     }
 
-    private static Task<int> Main(string[] args) => RunAsync(args);
+    private static Task<int> Main(string[] args) =>
+        RunUntilShutdownAsync(token => RunAsync(args, cancellationToken: token));
 
     internal static async Task<int> RunAsync(
         string[] args,
@@ -144,23 +145,6 @@ internal static class Program
             Console.WriteLine(AsciiSafe($"[{UnitId}] source is disabled; staying resident without collecting or publishing"));
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Console.CancelKeyPress += (_, e) =>
-        {
-            e.Cancel = true;
-            cts.Cancel();
-        };
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-        {
-            try
-            {
-                cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        };
-
         Console.WriteLine(AsciiSafe(
             $"[{UnitId}] started pid={Environment.ProcessId} publisher={publisher} interval={intervalSeconds}s dataRoot={dataRoot} ttl={TtlSeconds}s"));
 
@@ -172,20 +156,16 @@ internal static class Program
 
         // Immediate-publish control plane (CONTRACT.md section 5). Not started for --once/--dry-run:
         // those already publish exactly once and exit.
-        ControlPlane? control = null;
-        if (!once)
-        {
-            control = new ControlPlane(
+        using var control = once ? null : new ControlPlane(
                 UnitId,
                 SourceId,
                 DefaultControlPort,
                 dataRoot,
                 TriggerFileName,
                 TriggerAliasFileName);
-            control.Start();
-        }
+        control?.Start();
 
-        while (!cts.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
             settings = settingsReader.Read();
             publisher = settings.Publisher;
@@ -220,14 +200,14 @@ internal static class Program
                 SnapshotBuild build;
                 try
                 {
-                    build = await ReadSnapshotAsync(cts.Token, readQuota).ConfigureAwait(false);
+                    build = await ReadSnapshotAsync(cancellationToken, readQuota).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
 
-                if (cts.IsCancellationRequested)
+                if (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -244,9 +224,13 @@ internal static class Program
                 {
                     try
                     {
-                        await resetMail.ObserveAsync(build.Quota, DateTimeOffset.UtcNow, cts.Token);
+                        await resetMail.ObserveAsync(build.Quota, DateTimeOffset.UtcNow, cancellationToken);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
                     {
                         Console.WriteLine($"[{UnitId}] reset email failed: {ex.GetType().Name}");
                     }
@@ -259,10 +243,10 @@ internal static class Program
                         Encoding.UTF8,
                         "application/json");
                     using var response = await http
-                        .PostAsync($"{publisher}/api/v1/sources/{SourceId}/snapshot", content, cts.Token)
+                        .PostAsync($"{publisher}/api/v1/sources/{SourceId}/snapshot", content, cancellationToken)
                         .ConfigureAwait(false);
                     httpStatus = (int)response.StatusCode;
-                    var body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
                     {
                         throw new InvalidOperationException(
@@ -281,7 +265,7 @@ internal static class Program
                         lastGoodRevision = revision;
                     }
                 }
-                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -321,10 +305,10 @@ internal static class Program
             };
             try
             {
-                await File.WriteAllTextAsync(heartbeatFile, heartbeat.ToJsonString(PayloadJsonOptions), cts.Token)
+                await File.WriteAllTextAsync(heartbeatFile, heartbeat.ToJsonString(PayloadJsonOptions), cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
             }
             catch (Exception ex)
@@ -366,13 +350,13 @@ internal static class Program
 
             if (control is not null)
             {
-                await control.WaitAsync(interval, cts.Token).ConfigureAwait(false);
+                await control.WaitAsync(interval, cancellationToken).ConfigureAwait(false);
             }
             else
             {
                 try
                 {
-                    await Task.Delay(interval, cts.Token).ConfigureAwait(false);
+                    await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -381,7 +365,6 @@ internal static class Program
             }
         }
 
-        control?.Dispose();
         Console.WriteLine(AsciiSafe($"[{UnitId}] stopped ticks={tick} failed={failedTicks}"));
         return once && failedTicks > 0 ? 1 : 0;
     }

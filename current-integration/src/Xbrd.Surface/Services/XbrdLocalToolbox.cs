@@ -83,9 +83,6 @@ public static class XbrdProcessRunner
             display.Append(' ').Append(argument.Contains(' ') ? '"' + argument + '"' : argument);
         }
 
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-
         var startInfo = new ProcessStartInfo
         {
             FileName = fileName,
@@ -108,21 +105,6 @@ public static class XbrdProcessRunner
         }
 
         using var process = new Process { StartInfo = startInfo };
-        process.OutputDataReceived += (_, args) =>
-        {
-            if (args.Data is not null)
-            {
-                stdout.AppendLine(args.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, args) =>
-        {
-            if (args.Data is not null)
-            {
-                stderr.AppendLine(args.Data);
-            }
-        };
-
         try
         {
             if (!process.Start())
@@ -135,40 +117,23 @@ public static class XbrdProcessRunner
             return new XbrdProcessResult(display.ToString(), -1, false, "", "", "无法启动本机工具，请检查程序路径与运行权限。");
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        var timedOut = false;
-        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutSource.CancelAfter(timeout <= TimeSpan.Zero ? TimeSpan.FromMinutes(1) : timeout);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout <= TimeSpan.Zero ? TimeSpan.FromMinutes(1) : timeout);
+        var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
+        var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
         try
         {
-            await process.WaitForExitAsync(timeoutSource.Token).ConfigureAwait(false);
+            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(deadline.Token))
+                .WaitAsync(deadline.Token).ConfigureAwait(false);
+            return new XbrdProcessResult(display.ToString(), process.ExitCode, false,
+                await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false), "");
         }
         catch (OperationCanceledException)
         {
-            timedOut = true;
             TryKill(process);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new XbrdProcessResult(display.ToString(), -1, true, "", "", "");
         }
-
-        try
-        {
-            process.WaitForExit(5000);
-            // Second, parameterless wait flushes the asynchronous output handlers.
-            process.WaitForExit();
-        }
-        catch (SystemException)
-        {
-            // The process already exited; buffered output below is still what we captured.
-        }
-
-        return new XbrdProcessResult(
-            display.ToString(),
-            timedOut ? -1 : process.ExitCode,
-            timedOut,
-            stdout.ToString(),
-            stderr.ToString(),
-            "");
     }
 
     private static void TryKill(Process process)

@@ -17,6 +17,23 @@ internal static class Tests
     private static bool _listOnly;
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["--hold-output"])
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            return 0;
+        }
+        if (args is ["--inherit-output"])
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (var arg in SelfArguments("--hold-output")) start.ArgumentList.Add(arg);
+            using var child = System.Diagnostics.Process.Start(start);
+            return 0;
+        }
+
         _listOnly = args.Contains("--list", StringComparer.Ordinal);
         if (_listOnly) Console.WriteLine("MPT_TEST_CASES_V1");
         foreach (var source in new[] { "mem", "codex" })
@@ -102,6 +119,48 @@ internal static class Tests
                 var result = await client.PublishNowAsync("quota." + source, CancellationToken.None);
                 Check(result.Ok && result.Status == "trigger-queued", "Surface resolves the same custom root");
                 Check(File.Exists(fixture.TriggerPath), "trigger in custom root");
+            });
+        }
+
+        await Case("Surface helper deadline covers inherited output pipes", async () =>
+        {
+            var result = await XbrdProcessRunner.RunAsync(Environment.ProcessPath!, SelfArguments("--inherit-output"),
+                AppContext.BaseDirectory, TimeSpan.FromSeconds(1), default).WaitAsync(TimeSpan.FromSeconds(3));
+            Check(result.TimedOut, "descendant held output open");
+        });
+
+        await Case("control closes incomplete HTTP headers", async () =>
+        {
+            using var fixture = new Fixture("mem");
+            using var control = new ControlPlane(fixture.Unit, "quota.mem", 0, fixture.DataRoot,
+                "xbrd.mem.trigger", "xbrd.mem.service.trigger");
+            control.Start();
+            var listener = (TcpListener)typeof(ControlPlane).GetField("_listener",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(control)!;
+            using var client = new TcpClient();
+            await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+            using var stream = client.GetStream();
+            await stream.WriteAsync("GET /state HTTP/1.1\r\nX-"u8.ToArray());
+            var read = await stream.ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(8));
+            Equal(0, read, "idle header socket released");
+        });
+
+        foreach (var requestFirst in new[] { true, false })
+        {
+            await Case($"publish-now wakes long wait, request first={requestFirst}", async () =>
+            {
+                using var fixture = new Fixture("mem");
+                using var control = new ControlPlane(fixture.Unit, "quota.mem", 19225, fixture.DataRoot,
+                    "xbrd.mem.trigger", "xbrd.mem.service.trigger");
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                var request = requestFirst ? control.RequestPublishAsync(stop.Token) : null;
+                var wait = control.WaitAsync(TimeSpan.FromDays(1), stop.Token);
+                request ??= control.RequestPublishAsync(stop.Token);
+                await wait;
+                stop.Token.ThrowIfCancellationRequested();
+                control.BeginPublish();
+                control.EndPublish(PublishOutcome.Idle);
+                Equal(PublishOutcome.Idle, await request, "publish request completed");
             });
         }
 
@@ -268,6 +327,10 @@ internal static class Tests
         return _failed == 0 ? 0 : 1;
     }
 
+    private static string[] SelfArguments(string mode) =>
+        Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ?
+            [typeof(Tests).Assembly.Location, mode] : [mode];
+
     private static async Task CheckResidentReload(string source)
     {
         using var fixture = new Fixture(source);
@@ -287,9 +350,13 @@ internal static class Tests
             await TriggerAndWait(fixture, () => fixture.Collections == 1);
             Equal("http://reloaded.invalid", fixture.Heartbeat()["publisher"]!.GetValue<string>(), "updated publisher");
             Equal(11, fixture.Heartbeat()["intervalSeconds"]!.GetValue<int>(), "updated interval");
+            fixture.Http.StatusCode = HttpStatusCode.GatewayTimeout;
+            await TriggerAndWait(fixture, () => fixture.Heartbeat()["httpStatus"]?.GetValue<int>() == 504);
+            fixture.Http.StatusCode = HttpStatusCode.OK;
+            await TriggerAndWait(fixture, () => fixture.Heartbeat()["httpStatus"]?.GetValue<int>() == 200);
             fixture.Settings(false, 13, "http://disabled.invalid", atomic: true);
             await TriggerAndWait(fixture, () => fixture.Heartbeat()["status"]!.GetValue<string>() == "disabled");
-            Equal(1, fixture.Collections, "disable stops collections");
+            Equal(3, fixture.Collections, "disable stops collections");
             foreach (var update in new[] { "{\"enable", "{\"publisherUrl\":\"http://wrong.invalid\",\"" + fixture.EnableKey + "\":\"bad\"}", "{\"publisherUrl\":\"invalid\",\"" + fixture.EnableKey + "\":true}", "{}" })
             {
                 File.WriteAllText(fixture.ValuesPath, update);
@@ -298,7 +365,7 @@ internal static class Tests
                 Equal("disabled", fixture.Heartbeat()["status"]!.GetValue<string>(), "bad update retains disabled");
                 Equal("http://disabled.invalid", fixture.Heartbeat()["publisher"]!.GetValue<string>(), "bad update retains publisher");
                 Equal(13, fixture.Heartbeat()["intervalSeconds"]!.GetValue<int>(), "bad update retains interval");
-                Equal(1, fixture.Collections, "bad update must not collect");
+                Equal(3, fixture.Collections, "bad update must not collect");
             }
             File.Delete(fixture.ValuesPath);
             var old = File.GetLastWriteTimeUtc(fixture.HeartbeatPath);

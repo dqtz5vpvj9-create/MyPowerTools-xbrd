@@ -9,6 +9,7 @@
     <StartupObject>XbrdRegression.Tests</StartupObject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="MyPowerTools.HostControl.Client" Version="0.2.0" />
     <PackageReference Include="MyPowerTools.Platform.Abstractions" Version="0.3.0" />
     <PackageReference Include="MyPowerTools.AvaloniaSdk" Version="0.3.0" />
     <Compile Include="../../current-integration/src/Xbrd.Mem.Service/Program.cs" Link="Production/MemProgram.cs" />
@@ -17,6 +18,8 @@
     <Compile Include="../../current-integration/src/Xbrd.ServiceCommon/XbrdServiceSettings.cs" Link="Production/Settings.cs" />
     <Compile Include="../../current-integration/src/Xbrd.ServiceCommon/ControlPlane.cs" Link="Production/ControlPlane.cs" />
     <Compile Include="../../current-integration/src/Xbrd.ServiceCommon/XbrdServiceLog.cs" Link="Production/ServiceLog.cs" />
+    <Compile Include="../../current-integration/src/Xbrd.Surface/Services/XbrdLocalToolbox.cs" Link="Production/LocalToolbox.cs" />
+    <Compile Include="../../current-integration/src/Xbrd.Surface/Services/XbrdSurfaceSettings.cs" Link="Production/SurfaceSettings.cs" />
     <Compile Include="../../current-integration/src/Xbrd.Surface/Services/XbrdUnitControlClient.cs" Link="Production/ControlClient.cs" />
     <Compile Include="../../current-integration/src/Xbrd.Surface/Services/XbrdPublisherClient.cs" Link="Production/PublisherClient.cs" />
     <Compile Include="../../current-integration/src/Xbrd.Surface/Services/XbrdPanelModels.cs" Link="Production/PanelModels.cs" />
